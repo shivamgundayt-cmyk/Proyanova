@@ -1,0 +1,65 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Repo ke root mein jitni bhi *.zip hain (priya-update-v5.zip, v6.zip ...)
+      # unko naam ke order mein project ke upar extract karta hai. Folder upload karne ki zaroorat nahi.
+      - name: Unzip update zips over the project
+        run: |
+          shopt -s nullglob
+          zips=( $(ls -1 *.zip 2>/dev/null | sort -V) )
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No zip found in repo root, building the repo as it is."
+          fi
+          for z in "${zips[@]}"; do
+            echo "==> Extracting $z"
+            tmp="$(mktemp -d)"
+            unzip -q -o "$z" -d "$tmp" -x '.github/*' '__MACOSX/*'
+            # agar zip ke andar ek hi upar ka folder hai (aur usme app/ nahi), to uske andar jao
+            src="$tmp"
+            if [ ! -d "$tmp/app" ] && [ "$(ls -1A "$tmp" | wc -l)" -eq 1 ] && [ -d "$tmp/$(ls -1A "$tmp")" ]; then
+              src="$tmp/$(ls -1A "$tmp")"
+            fi
+            cp -a "$src"/. .
+            rm -rf "$tmp"
+          done
+          echo "---- project top level ----"
+          ls -A
+
+      - name: Check Gradle project exists
+        run: |
+          if [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
+            echo "::error::settings.gradle / build.gradle nahi mila. Pehle poora project (gradle files ke saath) repo mein hona chahiye; update zip sirf uske upar lagta hai."
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: |
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: priya-debug-apk
+          path: "**/build/outputs/apk/debug/*.apk"
